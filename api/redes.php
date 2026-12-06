@@ -19,6 +19,7 @@ if (!defined('AR_API')) {
 
 const REDES = ['instagram', 'facebook', 'youtube', 'tiktok'];
 // Quem faz o login: a Meta liga o Instagram e o Facebook de uma vez
+const ESCOPO_YOUTUBE = 'https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly';
 const REDES_LOGIN = ['meta' => ['instagram', 'facebook'], 'google' => ['youtube'], 'tiktok' => ['tiktok']];
 const REDES_NOMES = ['instagram' => 'Instagram', 'facebook' => 'Facebook', 'youtube' => 'YouTube', 'tiktok' => 'TikTok'];
 const VIDEO_MAXIMO = 500 * 1024 * 1024;
@@ -171,6 +172,17 @@ function http_rede(string $metodo, string $url, array $cabecalhos = [], $corpo =
 function erro_da_rede($corpo, int $status): string
 {
     if (is_array($corpo)) {
+        // Códigos do TikTok que pedem uma ação clara (a mensagem dele só manda ler as diretrizes)
+        $codigoTikTok = is_array($corpo['error'] ?? null) ? (string) ($corpo['error']['code'] ?? '') : '';
+        $explicados = [
+            'unaudited_client_can_only_post_to_private_accounts' => 'Enquanto o app não é aprovado, o TikTok só publica em conta privada. Deixe a conta do TikTok como privada para testar, ou peça a aprovação do app.',
+            'spam_risk_too_many_posts' => 'O TikTok limitou: muitas publicações hoje. Tente de novo amanhã.',
+            'spam_risk_user_banned_from_posting' => 'O TikTok bloqueou publicações desta conta.',
+            'privacy_level_option_mismatch' => 'A privacidade escolhida não é aceita por esta conta do TikTok.',
+        ];
+        if (isset($explicados[$codigoTikTok])) {
+            return $explicados[$codigoTikTok];
+        }
         $msg = $corpo['error']['error_user_msg'] ?? $corpo['error']['message'] ?? $corpo['debug_info']['message'] ?? $corpo['error_description']
             ?? $corpo['error']['errors'][0]['message'] ?? $corpo['message'] ?? null;
         if (is_string($corpo['error'] ?? null) && $msg === null) {
@@ -220,7 +232,7 @@ function endereco_de_login(string $login, string $estado): string
     if ($login === 'google') {
         return base_rede('google_auth') . '?' . http_build_query([
             'client_id' => $chaves['id'], 'redirect_uri' => $volta, 'state' => $estado, 'response_type' => 'code',
-            'scope' => 'https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly',
+            'scope' => ESCOPO_YOUTUBE,
             'access_type' => 'offline', 'prompt' => 'consent', 'include_granted_scopes' => 'true',
         ]);
     }
@@ -230,8 +242,11 @@ function endereco_de_login(string $login, string $estado): string
     ]);
 }
 
-/** Troca o código do login pelos tokens e guarda as contas. Devolve os nomes ligados. */
-function concluir_login(string $login, string $codigo): array
+/**
+ * Troca o código do login pelos tokens e guarda as contas. Devolve os nomes ligados.
+ * $janela: o código veio do popup do Google, que pede 'postmessage' como endereço de retorno.
+ */
+function concluir_login(string $login, string $codigo, bool $janela = false): array
 {
     $chaves = chaves_login($login);
     if ($chaves === null) {
@@ -270,7 +285,7 @@ function concluir_login(string $login, string $codigo): array
     }
     if ($login === 'google') {
         $t = exigir_ok(http_rede('POST', base_rede('google_token'), ['Content-Type: application/x-www-form-urlencoded'], [
-            'code' => $codigo, 'client_id' => $chaves['id'], 'client_secret' => $chaves['segredo'], 'redirect_uri' => $volta, 'grant_type' => 'authorization_code',
+            'code' => $codigo, 'client_id' => $chaves['id'], 'client_secret' => $chaves['segredo'], 'redirect_uri' => $janela ? 'postmessage' : $volta, 'grant_type' => 'authorization_code',
         ]), 'Login do Google');
         if (empty($t['refresh_token'])) {
             throw new ErroRede('O Google não devolveu a permissão permanente. Tire o acesso do app na sua conta Google e conecte de novo.');
@@ -347,13 +362,13 @@ function assinatura_do_video(array $video, int $ate): string
     return hash_hmac('sha256', 'video|' . $video['id'] . '|' . $video['arquivo'] . '|' . $ate, (string) (config()['segredo'] ?? ''));
 }
 
-// Link para a rede baixar o vídeo direto do site (api/video.php), válido por algumas horas
+// Link para a rede baixar o vídeo direto do site, válido por algumas horas. Fica fora de /api/
+// (que o robots.txt fecha para robôs, e o robô da Meta respeita) e termina em .mp4;
+// video/.htaccess leva /video/ID/PRAZO/ASSINATURA.mp4 para api/video.php.
 function link_do_video(array $video, int $validade = 21600): string
 {
     $ate = time() + $validade;
-    return rtrim((string) (config()['site_url'] ?? ''), '/') . '/api/video.php?' . http_build_query([
-        'v' => (int) $video['id'], 'ate' => $ate, 'ass' => assinatura_do_video($video, $ate),
-    ]);
+    return rtrim((string) (config()['site_url'] ?? ''), '/') . '/video/' . (int) $video['id'] . '/' . $ate . '/' . assinatura_do_video($video, $ate) . '.mp4';
 }
 
 /* --- Publicar: cada rede em etapas ------------------------------------------------------------ */
@@ -471,6 +486,22 @@ function publicar_facebook(array $p, array $video, array $conta, array &$estado,
     return ['publicada', 'https://www.facebook.com/reel/' . $estado['video']];
 }
 
+/** As hashtags da legenda viram tags do YouTube (sem o #, até 500 caracteres no total) */
+function tags_da_legenda(string $legenda): array
+{
+    preg_match_all('/#([\p{L}\p{N}_]+)/u', $legenda, $m);
+    $tags = [];
+    $total = 0;
+    foreach (array_unique($m[1]) as $tag) {
+        $total += mb_strlen($tag) + 1;
+        if ($total > 500) {
+            break;
+        }
+        $tags[] = $tag;
+    }
+    return $tags;
+}
+
 /* YouTube: envio retomável em pedaços. Vídeo vertical de até 3 minutos vira Short. */
 function publicar_youtube(array $p, array $video, array $conta, array &$estado, int $fim): array
 {
@@ -479,7 +510,11 @@ function publicar_youtube(array $p, array $video, array $conta, array &$estado, 
     if (empty($estado['sessao'])) {
         $titulo = trim((string) $p['titulo']) ?: mb_substr(strtok(legenda_completa($p), "\n") ?: 'Vídeo', 0, 100);
         $meta = [
-            'snippet' => ['title' => mb_substr($titulo, 0, 100), 'description' => mb_substr(legenda_completa($p), 0, 5000), 'categoryId' => '22'],
+            // Instruções e estilo (26), em português: o YouTube recomenda melhor quando a categoria e o idioma batem com o público
+            'snippet' => [
+                'title' => mb_substr($titulo, 0, 100), 'description' => mb_substr(legenda_completa($p), 0, 5000), 'categoryId' => '26',
+                'defaultLanguage' => 'pt-BR', 'defaultAudioLanguage' => 'pt-BR', 'tags' => tags_da_legenda(legenda_completa($p)),
+            ],
             'status' => ['privacyStatus' => (string) (config()['youtube_privacidade'] ?? 'public'), 'selfDeclaredMadeForKids' => false],
         ];
         $r = http_rede('POST', base_rede('youtube_upload') . '?uploadType=resumable&part=snippet,status', [
