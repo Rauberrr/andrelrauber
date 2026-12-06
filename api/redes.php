@@ -222,6 +222,9 @@ function endereco_de_login(string $login, string $estado): string
             'client_id' => $chaves['id'], 'redirect_uri' => $volta, 'state' => $estado, 'response_type' => 'code',
             'scope' => 'https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly',
             'access_type' => 'offline', 'prompt' => 'consent', 'include_granted_scopes' => 'true',
+            // A volta vem depois do "#": o Google põe iss=https://... no endereço, e o ModSecurity
+            // da hospedagem bloqueia qualquer link na query. O conectar.php repassa só code e state.
+            'response_mode' => 'fragment',
         ]);
     }
     return base_rede('tiktok_auth') . '?' . http_build_query([

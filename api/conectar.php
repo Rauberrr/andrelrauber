@@ -40,6 +40,20 @@ if (is_string($login) && isset(REDES_LOGIN[$login])) {
     exit;
 }
 
+// O Google volta com tudo depois do "#", que não chega ao servidor: esta página lê ali
+// e repassa só o que importa (sem o iss=https://..., que o ModSecurity bloqueia).
+if (!isset($_GET['state']) && !isset($_GET['code']) && !isset($_GET['error']) && isset($_SESSION['oauth_redes'])) {
+    header('Content-Type: text/html; charset=utf-8');
+    header('Cache-Control: no-store');
+    header('Referrer-Policy: no-referrer');
+    echo '<!doctype html><meta charset="utf-8"><title>Conectando…</title><p>Conectando…</p><script>'
+        . '(function(){var h=new URLSearchParams(location.hash.slice(1)),q=new URLSearchParams();'
+        . '["state","code","error"].forEach(function(k){if(h.has(k))q.set(k,h.get(k));});'
+        . 'if(!q.has("state"))q.set("state","");'
+        . 'location.replace(location.pathname+"?"+q.toString());})();</script>';
+    exit;
+}
+
 // Volta da rede: o estado prova que o pedido saiu daqui, nesta sessão
 $guardado = $_SESSION['oauth_redes'] ?? null;
 unset($_SESSION['oauth_redes']);
