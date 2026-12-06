@@ -5,12 +5,4 @@ Disallow: /minha-conta.html
 Disallow: /painel.html
 Disallow: /redefinir-senha.html
 
-# O Instagram baixa os vídeos do painel por um link temporário e assinado em /api/video.php
-User-agent: facebookexternalhit
-Allow: /api/video.php
-Disallow: /api/
-Disallow: /minha-conta.html
-Disallow: /painel.html
-Disallow: /redefinir-senha.html
-
 Sitemap: https://andrerauber.com/sitemap.xml

@@ -362,13 +362,13 @@ function assinatura_do_video(array $video, int $ate): string
     return hash_hmac('sha256', 'video|' . $video['id'] . '|' . $video['arquivo'] . '|' . $ate, (string) (config()['segredo'] ?? ''));
 }
 
-// Link para a rede baixar o vídeo direto do site (api/video.php), válido por algumas horas
+// Link para a rede baixar o vídeo direto do site, válido por algumas horas. Fica fora de /api/
+// (que o robots.txt fecha para robôs, e o robô da Meta respeita) e termina em .mp4;
+// o .htaccess da raiz leva /video/ID/PRAZO/ASSINATURA.mp4 para api/video.php.
 function link_do_video(array $video, int $validade = 21600): string
 {
     $ate = time() + $validade;
-    return rtrim((string) (config()['site_url'] ?? ''), '/') . '/api/video.php?' . http_build_query([
-        'v' => (int) $video['id'], 'ate' => $ate, 'ass' => assinatura_do_video($video, $ate),
-    ]);
+    return rtrim((string) (config()['site_url'] ?? ''), '/') . '/video/' . (int) $video['id'] . '/' . $ate . '/' . assinatura_do_video($video, $ate) . '.mp4';
 }
 
 /* --- Publicar: cada rede em etapas ------------------------------------------------------------ */
