@@ -172,6 +172,17 @@ function http_rede(string $metodo, string $url, array $cabecalhos = [], $corpo =
 function erro_da_rede($corpo, int $status): string
 {
     if (is_array($corpo)) {
+        // Códigos do TikTok que pedem uma ação clara (a mensagem dele só manda ler as diretrizes)
+        $codigoTikTok = is_array($corpo['error'] ?? null) ? (string) ($corpo['error']['code'] ?? '') : '';
+        $explicados = [
+            'unaudited_client_can_only_post_to_private_accounts' => 'Enquanto o app não é aprovado, o TikTok só publica em conta privada. Deixe a conta do TikTok como privada para testar, ou peça a aprovação do app.',
+            'spam_risk_too_many_posts' => 'O TikTok limitou: muitas publicações hoje. Tente de novo amanhã.',
+            'spam_risk_user_banned_from_posting' => 'O TikTok bloqueou publicações desta conta.',
+            'privacy_level_option_mismatch' => 'A privacidade escolhida não é aceita por esta conta do TikTok.',
+        ];
+        if (isset($explicados[$codigoTikTok])) {
+            return $explicados[$codigoTikTok];
+        }
         $msg = $corpo['error']['error_user_msg'] ?? $corpo['error']['message'] ?? $corpo['debug_info']['message'] ?? $corpo['error_description']
             ?? $corpo['error']['errors'][0]['message'] ?? $corpo['message'] ?? null;
         if (is_string($corpo['error'] ?? null) && $msg === null) {
@@ -475,6 +486,22 @@ function publicar_facebook(array $p, array $video, array $conta, array &$estado,
     return ['publicada', 'https://www.facebook.com/reel/' . $estado['video']];
 }
 
+/** As hashtags da legenda viram tags do YouTube (sem o #, até 500 caracteres no total) */
+function tags_da_legenda(string $legenda): array
+{
+    preg_match_all('/#([\p{L}\p{N}_]+)/u', $legenda, $m);
+    $tags = [];
+    $total = 0;
+    foreach (array_unique($m[1]) as $tag) {
+        $total += mb_strlen($tag) + 1;
+        if ($total > 500) {
+            break;
+        }
+        $tags[] = $tag;
+    }
+    return $tags;
+}
+
 /* YouTube: envio retomável em pedaços. Vídeo vertical de até 3 minutos vira Short. */
 function publicar_youtube(array $p, array $video, array $conta, array &$estado, int $fim): array
 {
@@ -483,7 +510,11 @@ function publicar_youtube(array $p, array $video, array $conta, array &$estado, 
     if (empty($estado['sessao'])) {
         $titulo = trim((string) $p['titulo']) ?: mb_substr(strtok(legenda_completa($p), "\n") ?: 'Vídeo', 0, 100);
         $meta = [
-            'snippet' => ['title' => mb_substr($titulo, 0, 100), 'description' => mb_substr(legenda_completa($p), 0, 5000), 'categoryId' => '22'],
+            // Instruções e estilo (26), em português: o YouTube recomenda melhor quando a categoria e o idioma batem com o público
+            'snippet' => [
+                'title' => mb_substr($titulo, 0, 100), 'description' => mb_substr(legenda_completa($p), 0, 5000), 'categoryId' => '26',
+                'defaultLanguage' => 'pt-BR', 'defaultAudioLanguage' => 'pt-BR', 'tags' => tags_da_legenda(legenda_completa($p)),
+            ],
             'status' => ['privacyStatus' => (string) (config()['youtube_privacidade'] ?? 'public'), 'selfDeclaredMadeForKids' => false],
         ];
         $r = http_rede('POST', base_rede('youtube_upload') . '?uploadType=resumable&part=snippet,status', [
