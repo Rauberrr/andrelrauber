@@ -3,6 +3,7 @@
  * Liga as contas das redes ao painel de vídeos (só administrador).
  *
  * GET ?login=meta|google|tiktok   leva ao login da própria rede
+ * GET ?login=google&janela=1      dados para o login do Google em popup (o código volta pela página)
  * GET ?code=...&state=...         a rede volta para cá; guarda os tokens e volta ao painel
  *
  * Este é o endereço de retorno que vai em cada app de desenvolvedor:
@@ -29,6 +30,22 @@ if ($usuario === null || (int) $usuario['admin'] !== 1) {
 }
 
 $login = $_GET['login'] ?? '';
+
+// Google em janela: o login abre num popup do Google, que entrega o código direto à página.
+// A volta normal do Google traz iss=https://... no endereço, e o ModSecurity da hospedagem
+// bloqueia qualquer link na query; assim o código chega sem esse parâmetro.
+if ($login === 'google' && isset($_GET['janela'])) {
+    header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store');
+    $chaves = chaves_login('google');
+    if ($chaves === null) {
+        falhar(400, 'Faltam as chaves do app no config.php.');
+    }
+    $estado = bin2hex(random_bytes(20));
+    $_SESSION['oauth_redes'] = ['estado' => $estado, 'login' => 'google', 'em' => time(), 'janela' => true];
+    responder(200, ['cliente' => $chaves['id'], 'escopo' => ESCOPO_YOUTUBE, 'estado' => $estado]);
+}
+
 if (is_string($login) && isset(REDES_LOGIN[$login])) {
     $estado = bin2hex(random_bytes(20));
     $_SESSION['oauth_redes'] = ['estado' => $estado, 'login' => $login, 'em' => time()];
@@ -37,20 +54,6 @@ if (is_string($login) && isset(REDES_LOGIN[$login])) {
     } catch (ErroRede $e) {
         voltar_ao_painel(['erro' => $e->getMessage()]);
     }
-    exit;
-}
-
-// O Google volta com tudo depois do "#", que não chega ao servidor: esta página lê ali
-// e repassa só o que importa (sem o iss=https://..., que o ModSecurity bloqueia).
-if (!isset($_GET['state']) && !isset($_GET['code']) && !isset($_GET['error']) && isset($_SESSION['oauth_redes'])) {
-    header('Content-Type: text/html; charset=utf-8');
-    header('Cache-Control: no-store');
-    header('Referrer-Policy: no-referrer');
-    echo '<!doctype html><meta charset="utf-8"><title>Conectando…</title><p>Conectando…</p><script>'
-        . '(function(){var h=new URLSearchParams(location.hash.slice(1)),q=new URLSearchParams();'
-        . '["state","code","error"].forEach(function(k){if(h.has(k))q.set(k,h.get(k));});'
-        . 'if(!q.has("state"))q.set("state","");'
-        . 'location.replace(location.pathname+"?"+q.toString());})();</script>';
     exit;
 }
 
@@ -69,7 +72,7 @@ if (!is_string($codigo) || $codigo === '' || strlen($codigo) > 2000) {
     voltar_ao_painel(['erro' => 'A rede não devolveu a autorização.']);
 }
 try {
-    $ligados = concluir_login((string) $guardado['login'], $codigo);
+    $ligados = concluir_login((string) $guardado['login'], $codigo, !empty($guardado['janela']));
     registrar_evento((int) $usuario['id'], 'redes_conectou', null, (string) $guardado['login']);
     voltar_ao_painel(['conectado' => implode(' · ', $ligados)]);
 } catch (ErroRede $e) {

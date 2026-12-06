@@ -64,6 +64,71 @@
     });
   }
 
+  /* Google em janela: o popup do Google entrega o código direto a esta página. A volta normal
+     traz iss=https://... no endereço, e o firewall da hospedagem bloqueia links na query.
+     O popup precisa abrir no próprio clique, por isso tudo é preparado antes. */
+  var google = { cliente: null, preparado: 0, carregando: null };
+  function scriptDoGoogle() {
+    if (window.google && window.google.accounts && window.google.accounts.oauth2) return Promise.resolve();
+    if (!google.carregando) {
+      google.carregando = new Promise(function (ok, falha) {
+        var s = document.createElement('script');
+        s.src = 'https://accounts.google.com/gsi/client';
+        s.async = true;
+        s.onload = ok;
+        s.onerror = function () { google.carregando = null; falha(); };
+        document.head.appendChild(s);
+      });
+    }
+    return google.carregando;
+  }
+  function prepararGoogle() {
+    return Promise.all([api.get('api/conectar.php?login=google&janela=1'), scriptDoGoogle()]).then(function (r) {
+      var d = r[0];
+      if (!d.ok) throw new Error(d.erro || 'Não foi possível preparar o login do Google.');
+      var estadoGoogle = d.dados.estado;
+      google.cliente = window.google.accounts.oauth2.initCodeClient({
+        client_id: d.dados.cliente,
+        scope: d.dados.escopo,
+        ux_mode: 'popup',
+        prompt: 'consent',
+        state: estadoGoogle,
+        callback: function (resposta) {
+          if (resposta.error || !resposta.code) {
+            aviso('Não foi possível conectar: a conexão foi cancelada no Google.');
+            return;
+          }
+          if (resposta.state !== estadoGoogle) {
+            aviso('Não foi possível conectar: o login veio de outro lugar. Tente de novo.');
+            return;
+          }
+          location.href = 'api/conectar.php?' + new URLSearchParams({ code: resposta.code, state: resposta.state }).toString();
+        },
+        error_callback: function (e) {
+          if (e && e.type === 'popup_failed_to_open') aviso('O navegador bloqueou a janela do Google. Libere os pop-ups deste site e clique de novo.');
+          prepararGoogle().catch(function () {});
+        }
+      });
+      google.preparado = Date.now();
+    });
+  }
+  function loginDoGoogle(botao) {
+    if (!google.cliente || Date.now() - google.preparado > 60 * 1000) {
+      prepararGoogle().catch(function (e) { aviso(e && e.message ? e.message : 'Não foi possível carregar o login do Google.'); });
+    }
+    botao.addEventListener('click', function (e) {
+      e.preventDefault();
+      // O servidor aceita a volta por 15 minutos: depois disso, prepara de novo e pede outro clique
+      if (!google.cliente || Date.now() - google.preparado > 12 * 60 * 1000) {
+        aviso('Preparando o login do Google… clique em Conectar de novo em instantes.');
+        prepararGoogle().then(function () { aviso(''); }).catch(function (er) { aviso(er && er.message ? er.message : 'Não foi possível carregar o login do Google.'); });
+        return;
+      }
+      aviso('');
+      google.cliente.requestCode();
+    });
+  }
+
   function desenharContas() {
     var caixa = $('pv-contas');
     caixa.textContent = '';
@@ -85,6 +150,7 @@
       if (estado.configurados[l.id]) {
         var conectar = criar('a', ligadas.length ? 'texto-botao' : 'botao', ligadas.length ? 'Trocar de conta' : 'Conectar');
         conectar.href = 'api/conectar.php?login=' + l.id;
+        if (l.id === 'google') loginDoGoogle(conectar);
         botoes.appendChild(conectar);
       }
       if (ligadas.length) {

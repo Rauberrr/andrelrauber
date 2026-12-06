@@ -19,6 +19,7 @@ if (!defined('AR_API')) {
 
 const REDES = ['instagram', 'facebook', 'youtube', 'tiktok'];
 // Quem faz o login: a Meta liga o Instagram e o Facebook de uma vez
+const ESCOPO_YOUTUBE = 'https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly';
 const REDES_LOGIN = ['meta' => ['instagram', 'facebook'], 'google' => ['youtube'], 'tiktok' => ['tiktok']];
 const REDES_NOMES = ['instagram' => 'Instagram', 'facebook' => 'Facebook', 'youtube' => 'YouTube', 'tiktok' => 'TikTok'];
 const VIDEO_MAXIMO = 500 * 1024 * 1024;
@@ -220,11 +221,8 @@ function endereco_de_login(string $login, string $estado): string
     if ($login === 'google') {
         return base_rede('google_auth') . '?' . http_build_query([
             'client_id' => $chaves['id'], 'redirect_uri' => $volta, 'state' => $estado, 'response_type' => 'code',
-            'scope' => 'https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly',
+            'scope' => ESCOPO_YOUTUBE,
             'access_type' => 'offline', 'prompt' => 'consent', 'include_granted_scopes' => 'true',
-            // A volta vem depois do "#": o Google põe iss=https://... no endereço, e o ModSecurity
-            // da hospedagem bloqueia qualquer link na query. O conectar.php repassa só code e state.
-            'response_mode' => 'fragment',
         ]);
     }
     return base_rede('tiktok_auth') . '?' . http_build_query([
@@ -233,8 +231,11 @@ function endereco_de_login(string $login, string $estado): string
     ]);
 }
 
-/** Troca o código do login pelos tokens e guarda as contas. Devolve os nomes ligados. */
-function concluir_login(string $login, string $codigo): array
+/**
+ * Troca o código do login pelos tokens e guarda as contas. Devolve os nomes ligados.
+ * $janela: o código veio do popup do Google, que pede 'postmessage' como endereço de retorno.
+ */
+function concluir_login(string $login, string $codigo, bool $janela = false): array
 {
     $chaves = chaves_login($login);
     if ($chaves === null) {
@@ -273,7 +274,7 @@ function concluir_login(string $login, string $codigo): array
     }
     if ($login === 'google') {
         $t = exigir_ok(http_rede('POST', base_rede('google_token'), ['Content-Type: application/x-www-form-urlencoded'], [
-            'code' => $codigo, 'client_id' => $chaves['id'], 'client_secret' => $chaves['segredo'], 'redirect_uri' => $volta, 'grant_type' => 'authorization_code',
+            'code' => $codigo, 'client_id' => $chaves['id'], 'client_secret' => $chaves['segredo'], 'redirect_uri' => $janela ? 'postmessage' : $volta, 'grant_type' => 'authorization_code',
         ]), 'Login do Google');
         if (empty($t['refresh_token'])) {
             throw new ErroRede('O Google não devolveu a permissão permanente. Tire o acesso do app na sua conta Google e conecte de novo.');
