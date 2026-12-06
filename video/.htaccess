@@ -1,0 +1,7 @@
+# Vídeos do painel para a Meta baixar: link assinado e temporário (ver link_do_video em api/redes.php).
+# Fica fora de /api/, que o robots.txt fecha para robôs, e termina em .mp4.
+Options -Indexes
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteRule ^([0-9]+)/([0-9]+)/([a-f0-9]{64})\.mp4$ /api/video.php?v=$1&ate=$2&ass=$3 [L,QSA]
+</IfModule>

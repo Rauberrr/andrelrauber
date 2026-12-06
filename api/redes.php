@@ -364,7 +364,7 @@ function assinatura_do_video(array $video, int $ate): string
 
 // Link para a rede baixar o vídeo direto do site, válido por algumas horas. Fica fora de /api/
 // (que o robots.txt fecha para robôs, e o robô da Meta respeita) e termina em .mp4;
-// o .htaccess da raiz leva /video/ID/PRAZO/ASSINATURA.mp4 para api/video.php.
+// video/.htaccess leva /video/ID/PRAZO/ASSINATURA.mp4 para api/video.php.
 function link_do_video(array $video, int $validade = 21600): string
 {
     $ate = time() + $validade;

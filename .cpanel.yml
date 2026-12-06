@@ -11,3 +11,4 @@ deployment:
     - /bin/cp -R apps $DEPLOYPATH
     - /bin/cp -R assets $DEPLOYPATH
     - /bin/cp -R api $DEPLOYPATH
+    - /bin/cp -R video $DEPLOYPATH
